@@ -298,11 +298,11 @@ def append_expenses_batch(items: list, month=None) -> dict:
 
 
 DEBT_TABLES = {
-    "GPL": (69, 74, "GoPayLater"),
-    "TPL": (76, 81, "TikTokPayLater"),
-    "GPP": (83, 88, "GoPayPinjam"),
-    "SPL": (90, 95, "SPayLater"),
-    "SPP": (97, 102, "SPayPinjam"),
+    "GPL": "GoPayLater",
+    "TPL": "TikTokPayLater",
+    "GPP": "GoPayPinjam",
+    "SPL": "SPayLater",
+    "SPP": "SPayPinjam",
 }
 
 
@@ -319,8 +319,19 @@ def append_debt_purchase(
     if provider not in DEBT_TABLES:
         return {"success": False, "error": f"Unknown debt provider: {provider}"}
     try:
-        start_row, end_row, label = DEBT_TABLES[provider]
-        ws = _get_worksheet(month)
+        label = DEBT_TABLES[provider]
+        target_month = int(month) if month else datetime.now().month
+        ws = _get_worksheet(target_month)
+        suffix = MONTH_TABS[target_month][-1]
+        table_name = f"{provider}_{suffix}"
+        metadata = ws.spreadsheet.fetch_sheet_metadata()
+        sheet_meta = next(s for s in metadata["sheets"] if s["properties"]["sheetId"] == ws.id)
+        table = next((t for t in sheet_meta.get("tables", []) if t["name"] == table_name), None)
+        if not table:
+            return {"success": False, "error": f"Debt table {table_name} tidak ditemukan."}
+        table_range = table["range"]
+        start_row = table_range["startRowIndex"] + 1
+        end_row = table_range["endRowIndex"]
         rows = ws.get(f"K{start_row}:P{end_row}")
         used = []
         for idx, row in enumerate(rows):
