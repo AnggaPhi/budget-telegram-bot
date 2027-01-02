@@ -330,8 +330,12 @@ def append_debt_purchase(
         if not table:
             return {"success": False, "error": f"Debt table {table_name} tidak ditemukan."}
         table_range = table["range"]
-        start_row = table_range["startRowIndex"] + 1
+        header_row = table_range["startRowIndex"] + 1
+        start_row = header_row + 1
         end_row = table_range["endRowIndex"]
+        transaction_slots = end_row - header_row - 1
+        if transaction_slots < 1:
+            return {"success": False, "error": f"Debt table {table_name} has no transaction slots."}
         rows = ws.get(f"K{start_row}:P{end_row}")
         used = []
         for idx, row in enumerate(rows):
