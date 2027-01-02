@@ -48,7 +48,9 @@ Return ONLY a valid JSON object with a "transactions" list containing the transa
       "merchant": "store, item or person name",
       "amount": 12345 (raw integer only, no currency symbol, no dots/commas),
       "category": "one of the categories above (for expense only)",
-      "payment_method": "cash" | "bank" | "gopay" | "coin" | null,
+      "payment_method": "cash" | "bank" | "gopay" | "coin" | "spaylater" | "spaypinjam" | "gopaylater" | "gopaypinjam" | "tiktokpaylater" | null,
+      "debt_provider": "SPL" | "SPP" | "GPL" | "GPP" | "TPL" | null,
+      "debt_action": "purchase" | "repayment" | null,
       "notes": "brief description",
       "confidence": "high" | "medium" | "low"
     }}
@@ -64,8 +66,14 @@ Rules:
 - Payment Method detection per transaction:
   * "tunai", "cash", "uang fisik", "pecahan" -> "cash"
   * "transfer", "bank", "bca", "jago", "rekening", "debit", "qris" -> "bank"
-  * "gopay", "gopaylater" -> "gopay"
+  * "gopay" alone -> "gopay"
+  * "gopaylater", "GPL", "cicilan GoPayLater" -> payment_method "gopaylater", debt_provider "GPL"
+  * "gopaypinjam", "GPP", "pinjaman GoPay" -> payment_method "gopaypinjam", debt_provider "GPP"
+  * "spaylater", "SPL", "Shopee PayLater" -> payment_method "spaylater", debt_provider "SPL"
+  * "spaypinjam", "SPP", "Shopee Pinjam" -> payment_method "spaypinjam", debt_provider "SPP"
+  * "tiktokpaylater", "TikTok PayLater", "TPL" -> payment_method "tiktokpaylater", debt_provider "TPL"
   * "coin", "koin" -> "coin"
+  * A purchase paid with a debt facility must use debt_action "purchase". A payment/repayment of an existing bill must use debt_action "repayment".
   * If no payment method is mentioned, set null.
 - Single store receipt handling: If an image is a single supermarket/store receipt (e.g. Indomaret, Alfamart) or restaurant bill with itemized line items and a grand total at the bottom, treat it as ONE transaction with the store name as merchant and the grand total as amount.
 - Transaction history / mutation handling: If an image or text contains multiple distinct transactions (e.g. m-banking mutasi, GoPay/Shopee transaction list, or text listing multiple separate expenses), extract EACH as a separate item in "transactions".
@@ -215,30 +223,67 @@ def extract_from_image(image_bytes: bytes, mime_type: str = "image/jpeg") -> dic
 
     if isinstance(res, dict) and "transactions" in res:
         for tx in res["transactions"]:
-            if not tx.get("payment_method"):
-                item_pm = detect_payment_method(f"{tx.get('merchant', '')} {tx.get('notes', '')}")
-                if item_pm:
-                    tx["payment_method"] = item_pm
+            enrich_transaction(tx, f"{tx.get('merchant', '')} {tx.get('notes', '')}")
         if len(res["transactions"]) == 1:
-            res["payment_method"] = res["transactions"][0].get("payment_method")
+            res.update({k: v for k, v in res["transactions"][0].items() if k in ("payment_method", "debt_provider", "debt_action")})
+    elif isinstance(res, dict):
+        enrich_transaction(res)
 
     return res
+
+
+def detect_debt_provider(text: str):
+    """Detect Indonesian pay-later/pinjam provider codes from text."""
+    if not text:
+        return None
+    t = text.lower()
+    if re.search(r'\b(spaypinjam|shopee\s*pinjam|spp)\b', t):
+        return "SPP"
+    if re.search(r'\b(spaylater|shopee\s*paylater|spl)\b', t):
+        return "SPL"
+    if re.search(r'\b(gopaypinjam|pinjaman\s*gopay|gpp)\b', t):
+        return "GPP"
+    if re.search(r'\b(gopaylater|gpl)\b', t):
+        return "GPL"
+    if re.search(r'\b(tiktok\s*paylater|tiktokpaylater|tpl)\b', t):
+        return "TPL"
+    return None
 
 
 def detect_payment_method(text: str):
     """Fallback regex detection for Indonesian payment methods."""
     if not text:
         return None
+    provider = detect_debt_provider(text)
+    if provider:
+        return {"SPP": "spaypinjam", "SPL": "spaylater", "GPP": "gopaypinjam", "GPL": "gopaylater", "TPL": "tiktokpaylater"}[provider]
     t = text.lower()
     if re.search(r'\b(tunai|cash|uang fisik|pecahan)\b', t):
         return "cash"
     if re.search(r'\b(transfer|tf|bank|bca|jago|mandiri|bri|bni|debit|qris|rekening)\b', t):
         return "bank"
-    if re.search(r'\b(gopay|gopaylater)\b', t):
+    if re.search(r'\b(gopay)\b', t):
         return "gopay"
     if re.search(r'\b(coin|koin)\b', t):
         return "coin"
     return None
+
+
+def enrich_transaction(tx: dict, source_text: str = "") -> dict:
+    """Fill provider/payment fields deterministically when the model omits them."""
+    if not isinstance(tx, dict):
+        return tx
+    provider = tx.get("debt_provider") or detect_debt_provider(source_text)
+    if provider:
+        tx["debt_provider"] = provider
+        tx["payment_method"] = tx.get("payment_method") or {
+            "SPP": "spaypinjam", "SPL": "spaylater", "GPP": "gopaypinjam", "GPL": "gopaylater", "TPL": "tiktokpaylater"
+        }[provider]
+        if not tx.get("debt_action"):
+            tx["debt_action"] = "repayment" if re.search(r"\b(bayar|bayarkan|lunasi|pelunasan|cicilan|tagihan)\b", source_text.lower()) else "purchase"
+    elif not tx.get("payment_method"):
+        tx["payment_method"] = detect_payment_method(source_text)
+    return tx
 
 
 def extract_from_text(text: str) -> dict:
@@ -270,14 +315,11 @@ def extract_from_text(text: str) -> dict:
 
     if isinstance(res, dict) and "transactions" in res:
         for tx in res["transactions"]:
-            if not tx.get("payment_method"):
-                item_pm = detect_payment_method(f"{tx.get('merchant', '')} {tx.get('notes', '')}")
-                if not item_pm and len(res["transactions"]) == 1:
-                    item_pm = detect_payment_method(text)
-                if item_pm:
-                    tx["payment_method"] = item_pm
+            enrich_transaction(tx, text if len(res["transactions"]) == 1 else f"{tx.get('merchant', '')} {tx.get('notes', '')}")
         if len(res["transactions"]) == 1:
-            res["payment_method"] = res["transactions"][0].get("payment_method")
+            res.update({k: v for k, v in res["transactions"][0].items() if k in ("payment_method", "debt_provider", "debt_action")})
+    elif isinstance(res, dict):
+        enrich_transaction(res, text)
 
     return res
 

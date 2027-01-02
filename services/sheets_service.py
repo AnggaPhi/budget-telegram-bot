@@ -297,6 +297,69 @@ def append_expenses_batch(items: list, month=None) -> dict:
         return {"success": False, "error": str(e)}
 
 
+DEBT_TABLES = {
+    "GPL": (69, 74, "GoPayLater"),
+    "TPL": (76, 81, "TikTokPayLater"),
+    "GPP": (83, 88, "GoPayPinjam"),
+    "SPL": (90, 95, "SPayLater"),
+    "SPP": (97, 102, "SPayPinjam"),
+}
+
+
+def append_debt_purchase(
+    provider: str,
+    date: str,
+    merchant: str,
+    amount: int,
+    notes: str = "",
+    month: int = None,
+) -> dict:
+    """Append a debt-funded purchase to its provider-specific debt table."""
+    provider = str(provider or "").upper().strip()
+    if provider not in DEBT_TABLES:
+        return {"success": False, "error": f"Unknown debt provider: {provider}"}
+    try:
+        start_row, end_row, label = DEBT_TABLES[provider]
+        ws = _get_worksheet(month)
+        rows = ws.get(f"K{start_row}:P{end_row}")
+        used = []
+        for idx, row in enumerate(rows):
+            if row and any(str(cell).strip() for cell in row):
+                used.append((idx, row))
+                existing_date = str(row[1]).strip() if len(row) > 1 else ""
+                existing_title = str(row[2]).strip() if len(row) > 2 else ""
+                existing_amount = _parse_cell_number(row[4] if len(row) > 4 else 0)
+                clean_new = re.sub(r"[^\\w]", "", str(merchant).lower())
+                clean_old = re.sub(r"[^\\w]", "", existing_title.lower())
+                if existing_amount == int(amount) and clean_new and clean_new == clean_old and existing_date == str(date).strip():
+                    return {
+                        "success": False,
+                        "duplicate": True,
+                        "error": f"⚠️ Duplikat {label}: '{merchant}' sebesar Rp {amount:,} pada {date} sudah tercatat.",
+                    }
+
+        next_row = next((start_row + i for i, row in enumerate(rows) if not row or not any(str(cell).strip() for cell in row)), None)
+        if next_row is None:
+            return {"success": False, "error": f"Tabel {label} penuh ({start_row}:{end_row})."}
+
+        next_no = 1
+        for _, row in used:
+            try:
+                next_no = max(next_no, int(str(row[0]).strip()) + 1)
+            except (ValueError, TypeError):
+                next_no += 1
+
+        debt_note = notes.strip() if notes else "Pembelian menggunakan " + label
+        ws.update(
+            f"K{next_row}:P{next_row}",
+            [[next_no, date, merchant, debt_note, int(amount), "Cicilan"]],
+            raw=False,
+        )
+        return {"success": True, "row": next_row, "no": next_no, "provider": provider, "label": label}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
 def append_income(date: str, source: str, amount: int, notes: str = "", month: int = None) -> dict:
     """
     Append a new income entry to the income tracker (G14:I24).
@@ -469,7 +532,7 @@ def update_realtime_money_batch(payments: list, month=None) -> dict:
                 label = str(row[0]).lower().strip() if len(row) > 0 else ""
                 if (pm in ("cash", "tunai") and ("cash" in label or "tunai" in label)) or \
                    (pm in ("bank", "transfer", "debit", "qris", "rekening", "jago", "bca") and ("bank" in label or "backup" in label or "rekening" in label)) or \
-                   (pm in ("gopay", "gopaylater") and "gopay" in label) or \
+                   (pm == "gopay" and label == "gopay") or \
                    (pm in ("coin", "koin") and ("coin" in label or "koin" in label)):
                     changes[i] += delta
                     break

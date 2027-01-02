@@ -608,7 +608,7 @@ async def _apply_edit_input(update, session, text):
 async def handle_callback(update, context):
     from services.sheets_service import (
         append_expense, append_income, append_asset, update_realtime_money,
-        append_expenses_batch, update_realtime_money_batch
+        append_expenses_batch, update_realtime_money_batch, append_debt_purchase
     )
     query = update.callback_query
     await query.answer()
@@ -638,6 +638,8 @@ async def handle_callback(update, context):
                 amount = int(tx.get("amount") or 0)
                 category = tx.get("category") or "Others"
                 payment_method = tx.get("payment_method")
+                debt_provider = tx.get("debt_provider")
+                debt_action = tx.get("debt_action")
                 notes = tx.get("notes") or ""
 
                 item_dict = {
@@ -647,15 +649,23 @@ async def handle_callback(update, context):
                     "amount": amount,
                     "category": category,
                     "payment_method": payment_method,
+                    "debt_provider": debt_provider,
+                    "debt_action": debt_action,
                     "notes": notes,
                 }
 
-                if tx_type == "expense":
+                # Debt-funded purchases are routed to their provider table,
+                # not the ordinary expense transaction log.
+                if debt_provider and debt_action != "repayment":
+                    non_expense_items.append(item_dict)
+                elif tx_type == "expense":
                     expense_items.append(item_dict)
                 else:
                     non_expense_items.append(item_dict)
 
-                if payment_method:
+                # Debt-funded purchases do not reduce liquid Real-Time Money;
+                # they are recorded in the provider debt log instead.
+                if payment_method and not debt_provider:
                     payments.append({
                         "payment_method": payment_method,
                         "amount": amount,
@@ -685,7 +695,11 @@ async def handle_callback(update, context):
             for item in non_expense_items:
                 tx_type = item["type"]
                 amt = item["amount"]
-                if tx_type == "income":
+                if item.get("debt_provider") and item.get("debt_action") != "repayment":
+                    res = append_debt_purchase(
+                        item["debt_provider"], item["date"], item["merchant"], amt, item["notes"]
+                    )
+                elif tx_type == "income":
                     res = append_income(item["date"], item["merchant"], amt, item["notes"])
                 elif tx_type == "asset":
                     res = append_asset(item["merchant"], item["notes"], amt)
@@ -695,8 +709,9 @@ async def handle_callback(update, context):
 
                 if res.get("success"):
                     total_saved_amount += amt
+                    destination = f" → {res.get('label')} debt log" if res.get("provider") else ""
                     pm_str = f" ({item['payment_method']})" if item.get("payment_method") else ""
-                    saved_details.append(f"• {item['merchant']}: {format_amount(amt)}{pm_str}")
+                    saved_details.append(f"• {item['merchant']}: {format_amount(amt)}{pm_str}{destination}")
                 else:
                     errors.append(f"• {item['merchant']}: {res.get('error')}")
 
@@ -739,7 +754,11 @@ async def handle_callback(update, context):
         payment_method = data.get("payment_method")
         notes = data.get("notes") or ""
         await query.edit_message_text("💾 Menyimpan ke Google Sheets... ⏳")
-        if tx_type == "income":
+        debt_provider = data.get("debt_provider")
+        debt_action = data.get("debt_action")
+        if debt_provider and debt_action != "repayment":
+            result = append_debt_purchase(debt_provider, date, merchant, amount, notes)
+        elif tx_type == "income":
             result = append_income(date, merchant, amount, notes)
         elif tx_type == "asset":
             result = append_asset(merchant, notes, amount)
@@ -748,7 +767,7 @@ async def handle_callback(update, context):
             result = append_expense(date, merchant, cat, amount, notes)
         if result.get("success"):
             rt_msg = ""
-            if payment_method:
+            if payment_method and not debt_provider:
                 is_exp = (tx_type != "income")
                 rt_res = update_realtime_money(payment_method, amount, is_expense=is_exp)
                 if rt_res.get("success"):
