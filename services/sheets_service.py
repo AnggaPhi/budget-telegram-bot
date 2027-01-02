@@ -27,7 +27,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive.readonly",
 ]
 
-SHEET_ID = os.environ.get("GOOGLE_SHEET_ID", "1bihj0mIqYCtzY1Vcr5j3yyZc6t2i4TSkCSKplvuV4i8")
+SHEET_ID = os.environ.get("GOOGLE_SHEET_ID", "1awiBdcpYRYaBIr7NZ9ELuOt8k8Q77L3rb4NEzLKkS6I")
 
 
 # Month tab name mapping (handles both English and Indonesian)
@@ -39,11 +39,11 @@ MONTH_TABS = {
     5:  ["May", "Mei"],
     6:  ["June", "Jun"],
     7:  ["July", "Juli", "Jul"],
-    8:  ["August", "Agt"],
+    8:  ["August", "Agt", "Aug"],
     9:  ["September", "Sep"],
-    10: ["October", "Okt"],
+    10: ["October", "Okt", "Oct"],
     11: ["November", "Nov"],
-    12: ["December", "Des"],
+    12: ["December", "Des", "Dec"],
 }
 
 # Column mapping for expense table (K=11, L=12, M=13, N=14, O=15, P=16)
@@ -57,19 +57,10 @@ EXPENSE_COL_CAT = 16    # P  - Category
 
 
 def get_expense_bounds(month: int = None):
-    """
-    Return (start_row, end_row, max_transactions) based on month.
-    - December only: K3:P130 (max 128 transactions)
-    - October-November: K3:P66 (max 64 transactions)
-    - Legacy / Q1-Q3: K5:P65 (max 60 transactions)
-    """
-    if month is None:
-        month = datetime.now().month
-    if month == 12:
-        return 3, 130, 128
-    if month in (10, 11):
-        return 3, 66, 64
-    return 5, 65, 60
+    """Return the 2027 monthly expense table bounds."""
+    # The 2027 workbook uses the same formal table layout on every month tab:
+    # header K2:P2 and 65 transaction rows K3:P67.
+    return 3, 67, 65
 
 
 

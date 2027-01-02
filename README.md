@@ -29,7 +29,7 @@ Pastikan environment variable ini sudah terdaftar untuk **Production**:
 | `TELEGRAM_BOT_TOKEN` | Token dari @BotFather di Telegram |
 | `OPENROUTER_API_KEY` | API Key dari [openrouter.ai](https://openrouter.ai) (pilihan utama) |
 | `GEMINI_API_KEY` | API Key dari [Google AI Studio](https://aistudio.google.com) (opsional / cadangan) |
-| `GOOGLE_SHEET_ID` | `1bihj0mIqYCtzY1Vcr5j3yyZc6t2i4TSkCSKplvuV4i8` |
+| `GOOGLE_SHEET_ID` | `1awiBdcpYRYaBIr7NZ9ELuOt8k8Q77L3rb4NEzLKkS6I` |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Seluruh isi file JSON Google Service Account |
 
 
