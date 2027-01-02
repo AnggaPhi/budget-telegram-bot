@@ -337,6 +337,9 @@ def append_debt_purchase(
         if transaction_slots < 1:
             return {"success": False, "error": f"Debt table {table_name} has no transaction slots."}
         rows = ws.get(f"K{start_row}:P{end_row}")
+        # Google Sheets API omits trailing blank rows from a ValueRange.
+        # Pad the response to the formal table capacity before locating the next slot.
+        rows = list(rows) + [[] for _ in range(max(0, transaction_slots - len(rows)))]
         used = []
         for idx, row in enumerate(rows):
             if row and any(str(cell).strip() for cell in row):
